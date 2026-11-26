@@ -1,0 +1,37 @@
+Source: gpiod
+Section: libs
+Priority: optional
+Maintainer: Maxwell <maxwell@blueberrypieos.com>
+Build-Depends: pietoolchain-host (>= 0.3.2), pietoolchain-sdk (>= 0.3.1), libgpio-dev (>= 1)
+Standards-Version: 4.7.3
+Homepage: https://libgpiod.readthedocs.io/
+Vcs-Git: https://github.com/blueberrypieos/gpiod.git -b blueberry-pie-os/latest
+Vcs-Browser: https://github.com/blueberrypieos/gpiod
+Rules-Requires-Root: no
+
+Package: libgpiod
+Architecture: darwin-arm64
+Depends: libgpio (>= 1), libsystem
+Description: GPIO chip and line library with libgpiod's interface
+ libgpiod.3.dylib has libgpiod 2.3's programming interface and works
+ through libgpio, so programs written for libgpiod build against it
+ unchanged. There are no /dev/gpiochipN files: programs that look for
+ chips in /dev find none.
+ libgpiotools.1.dylib has the tools' helpers for finding chips and lines.
+
+Package: libgpiod-dev
+Section: libdevel
+Architecture: darwin-arm64
+Depends: libgpiod (= ${binary:Version})
+Description: GPIO chip and line library with libgpiod's interface: development files
+ The headers, shared library links and pkg-config files for building
+ programs against libgpiod and libgpiotools.
+
+Package: gpiod
+Section: utils
+Architecture: darwin-arm64
+Depends: libgpiod (= ${binary:Version}), libgpio (>= 1), libsystem
+Description: GPIO command-line tools
+ gpiodetect, gpioinfo, gpioget, gpioset, gpiomon and gpionotify list the
+ GPIO chips and lines, read and set lines, and watch their edges and
+ their requests.

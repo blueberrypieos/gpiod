@@ -1,0 +1,102 @@
+Description: List the chips through libgpio
+ There are no /dev/gpiochipN device nodes. The tools' chip scan asks
+ libgpio for the chips' names instead of reading /dev, and gives the
+ same /dev/gpiochipN paths, which gpiod_chip_open accepts.
+Author: The Blueberry Pie OS Authors
+Forwarded: not-needed
+Last-Update: 2026-11-26
+---
+--- a/tools/gpiotools.c
++++ b/tools/gpiotools.c
+@@ -2,16 +2,16 @@
+ // SPDX-FileCopyrightText: 2017-2021 Bartosz Golaszewski <bartekgola@gmail.com>
+ // SPDX-FileCopyrightText: 2022 Kent Gibson <warthog618@gmail.com>
+ // SPDX-FileCopyrightText: 2026 Qualcomm Technologies, Inc. and/or its subsidiaries
++// Modified 2026-11-26: Lists the chips through libgpio, as there are no /dev nodes (LGPL-2.1 section 2(b)).
+ 
+ #include <ctype.h>
+-#include <dirent.h>
+ #include <errno.h>
+ #include <gpiod.h>
+ #include <limits.h>
++#include <piegpio.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+-#include <sys/stat.h>
+ 
+ #include "gpiotools.h"
+ 
+@@ -37,26 +37,6 @@
+ 	return -1;
+ }
+ 
+-static int chip_dir_filter(const struct dirent *entry)
+-{
+-	struct stat sb;
+-	char *path;
+-	int ret;
+-
+-	ret = asprintf(&path, "/dev/%s", entry->d_name);
+-	if (ret < 0)
+-		return 0;
+-
+-	ret = 0;
+-	if (lstat(path, &sb) == 0 && !S_ISLNK(sb.st_mode) &&
+-	    gpiod_is_gpiochip_device(path))
+-		ret = 1;
+-
+-	free(path);
+-
+-	return ret;
+-}
+-
+ GT_API char *gpiotools_chip_path_lookup(const char *id)
+ {
+ 	char *path;
+@@ -83,39 +63,32 @@
+ GT_API int gpiotools_all_chip_paths(char ***paths_ptr)
+ {
+ 	int i, j, num_chips, ret;
+-	struct dirent **entries;
+-	char **paths;
++	char **names, **paths;
+ 
+-	num_chips = scandir("/dev/", &entries, chip_dir_filter, versionsort);
++	num_chips = pie_gpio_chip_names(&names);
+ 	if (num_chips < 0)
+ 		return -1;
+ 
+ 	paths = calloc(num_chips, sizeof(*paths));
+ 	if (!paths) {
+-		for (i = 0; i < num_chips; i++)
+-			free(entries[i]);
+-		free(entries);
++		pie_gpio_free_names(names, num_chips);
+ 		return -1;
+ 	}
+ 
+ 	for (i = 0; i < num_chips; i++) {
+-		ret = asprintf(&paths[i], "/dev/%s", entries[i]->d_name);
++		ret = asprintf(&paths[i], "/dev/%s", names[i]);
+ 		if (ret < 0) {
+ 			for (j = 0; j < i; j++)
+ 				free(paths[j]);
+ 			free(paths);
+-			for (j = 0; j < num_chips; j++)
+-				free(entries[j]);
+-			free(entries);
++			pie_gpio_free_names(names, num_chips);
+ 			return -1;
+ 		}
+ 	}
+ 
+ 	*paths_ptr = paths;
+ 
+-	for (i = 0; i < num_chips; i++)
+-		free(entries[i]);
+-	free(entries);
++	pie_gpio_free_names(names, num_chips);
+ 
+ 	return num_chips;
+ }

@@ -1,0 +1,66 @@
+#!/usr/bin/make -f
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The Blueberry Pie OS Authors
+
+include /usr/share/pietoolchain/rules.mk
+
+API_VERSION := 2.2.1
+TOOLS := gpiodetect gpioinfo gpioget gpioset gpiomon gpionotify
+FLAGS := $(BASE_CFLAGS) -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-sign-compare \
+	-DGPIOD_VERSION_STR='"$(PIE_UPSTREAM_VERSION)"' -DGPIOD_API_VERSION_STR='"$(API_VERSION)"' \
+	-I$(SRCROOT)/include -I$(SRCROOT)/tools
+OTOOL := $(TOOLCHAIN)/prefix/bin/aarch64-apple-darwin-otool
+LIB_SOURCES := $(sort $(wildcard $(SRCROOT)/debian/src/*.c))
+LIB_OBJECTS := $(patsubst $(SRCROOT)/debian/src/%.c,$(OBJ)/lib/%.o,$(LIB_SOURCES))
+GPIOD := $(OBJ)/libgpiod.3.dylib
+GPIOTOOLS := $(OBJ)/libgpiotools.1.dylib
+
+$(OBJ)/lib/%.o: $(SRCROOT)/debian/src/%.c $(wildcard $(SRCROOT)/debian/src/*.h) $(SRCROOT)/include/gpiod.h
+	@mkdir -p $(@D)
+	$(CC) $(FLAGS) -fvisibility=hidden -c $< -o $@
+
+$(GPIOD): $(LIB_OBJECTS)
+	$(CC) $(BASE_LDFLAGS) -dynamiclib -install_name /usr/lib/libgpiod.3.dylib \
+		-compatibility_version 3 -current_version 3.1.2 $^ -lgpio -o $@
+
+$(OBJ)/tools/%.o: $(SRCROOT)/tools/%.c $(wildcard $(SRCROOT)/tools/*.h) $(SRCROOT)/include/gpiod.h \
+		$(SRCROOT)/debian/compat/compat.h
+	@mkdir -p $(@D)
+	$(CC) $(FLAGS) -include $(SRCROOT)/debian/compat/compat.h -c $< -o $@
+
+$(OBJ)/tools/compat.o: $(SRCROOT)/debian/compat/compat.c $(SRCROOT)/debian/compat/compat.h
+	@mkdir -p $(@D)
+	$(CC) $(FLAGS) -c $< -o $@
+
+$(OBJ)/tools/gpiotools.o: FLAGS += -fvisibility=hidden
+
+$(GPIOTOOLS): $(OBJ)/tools/gpiotools.o $(GPIOD)
+	$(CC) $(BASE_LDFLAGS) -dynamiclib -install_name /usr/lib/libgpiotools.1.dylib \
+		-compatibility_version 1 -current_version 1.0 $^ -lgpio -o $@
+
+$(addprefix $(OBJ)/,$(TOOLS)): $(OBJ)/%: $(OBJ)/tools/%.o $(OBJ)/tools/tools-common.o $(OBJ)/tools/compat.o \
+		$(GPIOTOOLS) $(GPIOD)
+	$(CC) $(BASE_LDFLAGS) $^ -o $@
+
+$(OBJ)/exports.txt: $(GPIOD) $(GPIOTOOLS)
+	$(CC) -E -P $(FLAGS) $(SRCROOT)/include/gpiod.h | grep -oE '\bgpiod_[a-z0-9_]+[[:space:]]*\(' | \
+		sed 's/[[:space:](]//g; s/^/_/' | LC_ALL=C sort -u > $(OBJ)/declared.txt
+	$(NM) -gU $(GPIOD) | awk '{ print $$NF }' | LC_ALL=C sort -u > $(OBJ)/exported.txt
+	diff -u $(OBJ)/declared.txt $(OBJ)/exported.txt
+	$(NM) -u $(GPIOD) > $(OBJ)/undefined.txt
+	! grep -E '^_IO|^_kIO|^_mach_|^_CF|^_kCF' $(OBJ)/undefined.txt
+	$(OTOOL) -L $(GPIOD) $(GPIOTOOLS)
+	cp $(OBJ)/exported.txt $@
+
+install: $(addprefix $(OBJ)/,$(TOOLS)) $(OBJ)/exports.txt
+	install -d $(ROOT)/usr/lib/pkgconfig $(ROOT)/usr/include $(ROOT)/usr/bin
+	install -m 755 $(GPIOD) $(GPIOTOOLS) $(ROOT)/usr/lib/
+	ln -sf libgpiod.3.dylib $(ROOT)/usr/lib/libgpiod.dylib
+	ln -sf libgpiotools.1.dylib $(ROOT)/usr/lib/libgpiotools.dylib
+	install -m 644 $(SRCROOT)/include/gpiod.h $(SRCROOT)/tools/gpiotools.h $(ROOT)/usr/include/
+	set -e; for pc in libgpiod libgpiotools; do \
+		sed 's/@VERSION@/$(PIE_UPSTREAM_VERSION)/' $(SRCROOT)/debian/$$pc.pc.in > $(ROOT)/usr/lib/pkgconfig/$$pc.pc; \
+	done
+	install -m 755 $(addprefix $(OBJ)/,$(TOOLS)) $(ROOT)/usr/bin/
+
+.PHONY: install

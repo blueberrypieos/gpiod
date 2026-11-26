@@ -1,0 +1,109 @@
+Description: Daemonize before requesting the lines
+ A line request does not survive fork, so gpioset --daemonize forks
+ before it requests any line. The parent waits for the child to request its
+ lines and exits with success once it has, or with failure if the child
+ exits first, so errors still reach the terminal and the exit status.
+Author: The Blueberry Pie OS Authors
+Forwarded: not-needed
+Last-Update: 2026-11-26
+---
+--- a/tools/gpioset.c
++++ b/tools/gpioset.c
+@@ -1,8 +1,10 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ // SPDX-FileCopyrightText: 2017-2021 Bartosz Golaszewski <bartekgola@gmail.com>
+ // SPDX-FileCopyrightText: 2022 Kent Gibson <warthog618@gmail.com>
++// Modified 2026-11-26: Daemonizes before requesting the lines, as requests do not survive fork (GPL-2.0 section 2(a)).
+ 
+ #include <ctype.h>
++#include <fcntl.h>
+ #include <gpiod.h>
+ #include <getopt.h>
+ #include <limits.h>
+@@ -333,6 +335,57 @@
+ 	fflush(stdout);
+ }
+ 
++static int daemonize_start(void)
++{
++	int fds[2];
++	pid_t pid;
++	char c;
++
++	if (pipe(fds) < 0)
++		die_perror("unable to daemonize");
++
++	pid = fork();
++	if (pid < 0)
++		die_perror("unable to daemonize");
++
++	if (pid > 0) {
++		close(fds[1]);
++		_exit(read(fds[0], &c, 1) == 1 ? EXIT_SUCCESS : EXIT_FAILURE);
++	}
++
++	close(fds[0]);
++	if (setsid() < 0)
++		die_perror("unable to daemonize");
++
++	return fds[1];
++}
++
++static void daemonize_finish(int fd, bool noclose)
++{
++	int null;
++
++	if (chdir("/") < 0)
++		die_perror("unable to daemonize");
++
++	fflush(stdout);
++	if (!noclose) {
++		null = open("/dev/null", O_RDWR);
++		if (null < 0)
++			die_perror("unable to daemonize");
++
++		dup2(null, STDIN_FILENO);
++		dup2(null, STDOUT_FILENO);
++		dup2(null, STDERR_FILENO);
++		if (null > STDERR_FILENO)
++			close(null);
++	}
++
++	if (write(fd, "", 1) != 1)
++		exit(EXIT_FAILURE);
++
++	close(fd);
++}
++
+ static void wait_fd(int fd)
+ {
+ 	struct pollfd pfd;
+@@ -872,7 +925,7 @@
+ 	enum gpiod_line_value *values;
+ 	struct gpiod_chip *chip;
+ 	unsigned int *offsets;
+-	int i, num_lines, ret;
++	int i, num_lines, ret, daemon_fd = -1;
+ 	struct config cfg;
+ 	char **lines;
+ 
+@@ -929,6 +982,9 @@
+ 	if (!line_cfg)
+ 		die_perror("unable to allocate the line config structure");
+ 
++	if (cfg.daemonize)
++		daemon_fd = daemonize_start();
++
+ 	for (i = 0; i < resolver->num_chips; i++) {
+ 		num_lines = get_line_offsets_and_values(resolver, i, offsets,
+ 							values);
+@@ -966,8 +1022,7 @@
+ 		print_banner(argc, lines);
+ 
+ 	if (cfg.daemonize)
+-		if (daemon(0, cfg.interactive) < 0)
+-			die_perror("unable to daemonize");
++		daemonize_finish(daemon_fd, cfg.interactive);
+ 
+ 	if (cfg.toggles) {
+ 		for (i = 0; i < cfg.toggles; i++)

@@ -1,0 +1,11 @@
+prefix=/usr
+libdir=${prefix}/lib
+includedir=${prefix}/include
+
+Name: libgpiotools
+Description: Collection of high-level functions for building programs using libgpiod
+URL: https://git.kernel.org/pub/scm/libs/libgpiod/libgpiod.git/
+Version: @VERSION@
+Requires: libgpiod
+Libs: -L${libdir} -lgpiotools
+Cflags: -I${includedir}
